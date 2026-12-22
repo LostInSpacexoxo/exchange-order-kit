@@ -1,8 +1,23 @@
 {
   "name": "exchange-order-kit",
   "version": "0.1.0",
-  "description": "Typed multi-exchange order previews, instrument rules and guarded execution",
   "type": "module",
+  "description": "Typed multi-exchange order previews, instrument rules and guarded execution",
+  "keywords": [
+    "crypto",
+    "trading",
+    "exchange",
+    "order",
+    "multi-exchange",
+    "unified",
+    "gate",
+    "kucoin",
+    "coinbase",
+    "hyperliquid",
+    "kraken",
+    "htx",
+    "typescript"
+  ],
   "author": "LostInSpacexoxo",
   "license": "MIT",
   "repository": {
@@ -10,6 +25,9 @@
     "url": "git+https://github.com/LostInSpacexoxo/exchange-order-kit.git"
   },
   "homepage": "https://github.com/LostInSpacexoxo/exchange-order-kit#readme",
+  "bugs": {
+    "url": "https://github.com/LostInSpacexoxo/exchange-order-kit/issues"
+  },
   "engines": {
     "node": ">=20"
   },
@@ -47,5 +65,8 @@
   "devDependencies": {
     "@types/node": "^20.0.0",
     "typescript": "~5.9.3"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -1,5 +1,7 @@
 # exchange-order-kit
 
+[![npm](https://img.shields.io/npm/v/exchange-order-kit.svg)](https://www.npmjs.com/package/exchange-order-kit)
+
 An MIT-licensed TypeScript library and CLI for previewing and submitting spot and perpetual orders on Gate, KuCoin, Coinbase, Kraken, HTX and Hyperliquid. It uses the Siebly TypeScript SDKs because they handle request signing, typed request and response models, and WebSocket reconnects cleanly. The kit uses their REST clients.
 
 **Hyperliquid fee disclosure.** `@siebly/hyperliquid-api` may set a referral code and can approve a **0.1% builder fee**. On trading actions the SDK schedules a referral request. On orders it checks builder approval and may send an approval from an eligible main wallet. API wallets cannot grant that approval themselves. The CLI prints the disclosure to stderr on Hyperliquid live requests. [Hyperliquid SDK](https://github.com/sieblyio/hyperliquid-api)
@@ -10,7 +12,14 @@ An MIT-licensed TypeScript library and CLI for previewing and submitting spot an
 
 Requires Node.js 20 or newer. The library exports ES modules and TypeScript declarations.
 
-Not on npm yet. Install from GitHub:
+Run the CLI without installing, or add the library to a project:
+
+```sh
+npx exchange-order-kit book gate BTC/USDT
+npm install exchange-order-kit
+```
+
+Or install from GitHub:
 
 ```sh
 git clone https://github.com/LostInSpacexoxo/exchange-order-kit.git
@@ -20,7 +29,7 @@ npm run build
 node dist/cli.js --help
 ```
 
-To use it as a library in another project, build it and run `npm install /path/to/exchange-order-kit`.
+To use a GitHub checkout as a library in another project, build it and install the local checkout directory.
 
 ## Library
 

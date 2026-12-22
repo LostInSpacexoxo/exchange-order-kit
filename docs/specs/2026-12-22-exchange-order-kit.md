@@ -11,6 +11,7 @@ Ship an MIT-licensed Node 20+ ESM TypeScript package and CLI for unified spot an
 - Default to previews. Require explicit live intent, environment credentials, a USD notional check and an open-order check before dispatch. Keep credentials and raw SDK errors out of CLI output.
 - Treat cancellation as restricted to kit-owned orders. Disclose the Hyperliquid SDK's referral and builder fee behavior in the README and live CLI.
 - Use decimal arithmetic for increments, exchange minima and caps.
+- Preserve Coinbase’s requested INTX display alias. Translate it to the USDC linear instrument in CBAdvancedTradeGlobalClient for public data and orders, following Coinbase’s October 2026 migration.
 
 ## Acceptance criteria
 

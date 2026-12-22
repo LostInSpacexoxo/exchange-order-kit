@@ -10,10 +10,17 @@ An MIT-licensed TypeScript library and CLI for previewing and submitting spot an
 
 Requires Node.js 20 or newer. The library exports ES modules and TypeScript declarations.
 
+Not on npm yet. Install from GitHub:
+
 ```sh
-npm install exchange-order-kit
-npx exchange-order-kit --help
+git clone https://github.com/LostInSpacexoxo/exchange-order-kit.git
+cd exchange-order-kit
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build
+node dist/cli.js --help
 ```
+
+To use it as a library in another project, build it and run `npm install /path/to/exchange-order-kit`.
 
 ## Library
 

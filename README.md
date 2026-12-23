@@ -12,14 +12,7 @@ An MIT-licensed TypeScript library and CLI for previewing and submitting spot an
 
 Requires Node.js 20 or newer. The library exports ES modules and TypeScript declarations.
 
-Run the CLI without installing, or add the library to a project:
-
-```sh
-npx exchange-order-kit book gate BTC/USDT
-npm install exchange-order-kit
-```
-
-Or install from GitHub:
+Install v0.2.0 (all 10 exchanges) from GitHub:
 
 ```sh
 git clone https://github.com/LostInSpacexoxo/exchange-order-kit.git
@@ -30,6 +23,13 @@ node dist/cli.js --help
 ```
 
 To use a GitHub checkout as a library in another project, build it and install the local checkout directory.
+
+The previous release (v0.1.0, original 6 exchanges) is also on npm:
+
+```sh
+npx exchange-order-kit book gate BTC/USDT
+npm install exchange-order-kit
+```
 
 ## Library
 

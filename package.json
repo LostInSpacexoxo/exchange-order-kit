@@ -54,7 +54,7 @@
     "build": "tsc -p tsconfig.json",
     "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.test.json --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --test .test-build/test/symbols.test.js .test-build/test/rounding.test.js .test-build/test/mappers-and-executor.test.js .test-build/test/market-data.test.js",
+    "test": "tsc -p tsconfig.test.json && node --test .test-build/test/symbols.test.js .test-build/test/rounding.test.js .test-build/test/mappers-and-executor.test.js .test-build/test/market-data.test.js .test-build/test/v02-orders.test.js",
     "test:live": "tsc -p tsconfig.test.json && node --test .test-build/test/live-public.test.js"
   },
   "dependencies": {

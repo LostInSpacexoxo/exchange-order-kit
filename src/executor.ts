@@ -1,7 +1,7 @@
 import { OrderKitError } from './errors.js';
 import { fetchInstrumentRules, fetchTopOfBook } from './market-data.js';
 import { mapOrderToSdkPayload, validateUnifiedOrder } from './mappers.js';
-import { positive, roundOrderToInstrument } from './rounding.js';
+import { orderNotional, positive, roundOrderToInstrument } from './rounding.js';
 import { parseCanonicalSymbol } from './symbols.js';
 import { credentials, sdkTransport, type OrderTransport, type TransportFactory } from './transport.js';
 import type {
@@ -46,6 +46,8 @@ export async function submitUnifiedOrder(
   if (dryRun === false && live !== true) throw new OrderKitError('Explicit live: true is required');
   if (live === true && (dryRun === true || (allowLive !== undefined && allowLive !== true)))
     throw new OrderKitError('Live execution is disabled');
+  if (live === true && ['binance', 'bybit', 'okx', 'bitget'].includes(order.exchange) && allowLive !== true)
+    throw new OrderKitError('Explicit allowLive: true is required for this exchange');
   const keys = live === true ? credentials(order.exchange, order.market) : undefined;
   const cap = positive(maxNotionalUsd, 'maxNotionalUsd');
   if (!Number.isSafeInteger(maxOpenOrders) || maxOpenOrders < 1)
@@ -65,14 +67,14 @@ export async function submitUnifiedOrder(
     const book = await fetchTopOfBook(order.exchange, symbol);
     reference = order.side === 'buy' ? book.ask : book.bid;
   }
-  const rounded = roundOrderToInstrument(order, rules, reference);
-  const notional = positive(rounded.price ?? reference, 'reference price')
-    .mul(rounded.quantity)
-    .mul(fx);
+  const rounded = roundOrderToInstrument(order, rules, reference, fx.toFixed());
+  const quoteStep = rounded.type === 'market' && rounded.side === 'buy' ? rules.quoteStepSize : undefined;
+  const notional = orderNotional(rounded.quantity, rounded.price ?? reference, quoteStep).mul(fx);
   if (notional.gt(cap)) throw new OrderKitError('Order exceeds maxNotionalUsd');
   const mapped = mapOrderToSdkPayload(rounded, {
     referencePrice: reference,
     contractSize: rules.contractSize,
+    quoteStepSize: quoteStep,
     accountId: keys?.accountId,
   });
   const notionalUsd = notional.toFixed();

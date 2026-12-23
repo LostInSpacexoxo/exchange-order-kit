@@ -1,5 +1,10 @@
 import { OrderKitError } from './errors.js';
 import {
+  BinanceSpot,
+  BinanceFutures,
+  Bybit,
+  Okx,
+  Bitget,
   Gate,
   KuSpot,
   KuFutures,
@@ -20,7 +25,15 @@ export interface OrderTransport {
   cancel(orderId: string): Promise<void>;
 }
 export type TransportFactory = (mapped: MappedSdkOrder) => OrderTransport;
-const traceFlags = ['GATETRACE', 'KUCOINTRACE', 'CBTRACE', 'KRAKENTRACE', 'HTXTRACE'];
+const traceFlags = [
+  'GATETRACE',
+  'KUCOINTRACE',
+  'CBTRACE',
+  'KRAKENTRACE',
+  'HTXTRACE',
+  'BYBITTRACE',
+  'BITGETTRACE',
+];
 const tracing = () => traceFlags.some((name) => Boolean(process.env[name]));
 const startedWithTracing = tracing();
 function env(name: string): string {
@@ -43,7 +56,7 @@ export function credentials(exchange: ExchangeId, market: MarketType): Credentia
   return {
     apiKey: env(prefix + '_API_KEY'),
     apiSecret: env(prefix + '_API_SECRET'),
-    ...(exchange === 'kucoin' && { apiPassphrase: env('KUCOIN_API_PASSPHRASE') }),
+    ...(['kucoin', 'okx', 'bitget'].includes(exchange) && { apiPassphrase: env(prefix + '_API_PASSPHRASE') }),
     ...(exchange === 'htx' && market === 'spot' && { accountId: env('HTX_ACCOUNT_ID') }),
   };
 }
@@ -65,9 +78,151 @@ function listLength(rows: unknown): number {
   accepted(Array.isArray(rows));
   return rows.length;
 }
+async function countPages(
+  cap: number,
+  pageSize: number,
+  fetchPage: (limit: number, cursor?: string) => Promise<{ rows: unknown[]; next?: string }>,
+): Promise<number> {
+  const seen = new Set<string>();
+  let total = 0;
+  let cursor: string | undefined;
+  do {
+    const { rows, next } = await fetchPage(Math.min(pageSize, cap - total), cursor);
+    total += listLength(rows);
+    if (!next || total >= cap) return total;
+    accepted(rows.length && !seen.has(next));
+    seen.add(next);
+    cursor = next;
+  } while (true);
+}
 export function sdkTransport(m: MappedSdkOrder, keys: ReturnType<typeof credentials>): OrderTransport {
   const network = { timeout: 10000 };
   switch (m.exchange) {
+    case 'binance': {
+      const options = { api_key: keys.apiKey, api_secret: keys.apiSecret };
+      const symbol = m.payload.symbol;
+      if (m.market === 'spot') {
+        const c = new BinanceSpot(options, network);
+        return {
+          countOpenOrders: async () => listLength(await c.getOpenOrders()),
+          submit: async () => id((await c.submitNewOrder(m.payload)).orderId),
+          async cancel(orderId) {
+            accepted(id((await c.cancelOrder({ symbol, orderId })).orderId) === orderId);
+          },
+        };
+      }
+      const c = new BinanceFutures(options, network);
+      return {
+        async countOpenOrders(cap) {
+          const open = listLength(await c.getAllOpenOrders());
+          return open >= cap ? open : open + listLength(await c.getOpenAlgoOrders());
+        },
+        submit: async () => id((await c.submitNewOrder(m.payload)).orderId),
+        async cancel(orderId) {
+          accepted(id((await c.cancelOrder({ symbol, orderId })).orderId) === orderId);
+        },
+      };
+    }
+    case 'bybit': {
+      const c = new Bybit({ key: keys.apiKey, secret: keys.apiSecret, throwExceptions: true }, network);
+      const { category, symbol } = m.payload;
+      return {
+        async countOpenOrders(cap) {
+          // A linear query requires a settlement filter to span multiple symbols.
+          let total = 0;
+          for (const settleCoin of category === 'linear' ? ['USDT', 'USDC'] : [undefined]) {
+            total += await countPages(cap - total, 50, async (limit, cursor) => {
+              const { result } = await c.getActiveOrders({
+                category,
+                ...(settleCoin && { settleCoin }),
+                openOnly: 0,
+                limit,
+                ...(cursor && { cursor }),
+              });
+              return { rows: result.list, next: result.nextPageCursor };
+            });
+            if (total >= cap) break;
+          }
+          return total;
+        },
+        submit: async () => id((await c.submitOrder(m.payload)).result.orderId),
+        async cancel(orderId) {
+          accepted(id((await c.cancelOrder({ category, symbol, orderId })).result.orderId) === orderId);
+        },
+      };
+    }
+    case 'okx': {
+      const c = new Okx(
+        { apiKey: keys.apiKey, apiSecret: keys.apiSecret, apiPass: keys.apiPassphrase },
+        network,
+      );
+      const instType = m.market === 'spot' ? 'SPOT' : 'SWAP';
+      return {
+        countOpenOrders: (cap) =>
+          countPages(cap, 100, async (limit, after) => {
+            const rows = await c.getOrderList({ instType, limit: String(limit), ...(after && { after }) });
+            return { rows, next: rows.length === limit ? id(rows.at(-1)?.ordId) : undefined };
+          }),
+        async submit() {
+          const [row] = await c.submitOrder(m.payload);
+          accepted(row?.sCode === '0');
+          return id(row.ordId);
+        },
+        async cancel(orderId) {
+          const [row] = await c.cancelOrder({ instId: m.payload.instId, ordId: orderId });
+          accepted(row?.sCode === '0' && row.ordId === orderId);
+        },
+      };
+    }
+    case 'bitget': {
+      const c = new Bitget(
+        { apiKey: keys.apiKey, apiSecret: keys.apiSecret, apiPass: keys.apiPassphrase },
+        network,
+      );
+      const { symbol } = m.payload;
+      if (m.market === 'spot')
+        return {
+          countOpenOrders: (cap) =>
+            countPages(cap, 100, async (limit, idLessThan) => {
+              const { data: rows } = await c.getSpotOpenOrders({
+                limit: String(limit),
+                ...(idLessThan && { idLessThan }),
+              });
+              return { rows, next: rows.length === limit ? id(rows.at(-1)?.orderId) : undefined };
+            }),
+          submit: async () => id((await c.spotSubmitOrder(m.payload)).data.orderId),
+          async cancel(orderId) {
+            accepted((await c.spotCancelOrder({ symbol, orderId })).data.orderId === orderId);
+          },
+        };
+      const { productType, marginCoin } = m.payload;
+      return {
+        async countOpenOrders(cap) {
+          let total = 0;
+          for (const status of ['live', 'partially_filled'] as const) {
+            total += await countPages(cap - total, 100, async (limit, idLessThan) => {
+              const { data } = await c.getFuturesOpenOrders({
+                productType,
+                status,
+                limit: String(limit),
+                ...(idLessThan && { idLessThan }),
+              });
+              const rows = data.entrustedList === null ? [] : data.entrustedList;
+              return { rows, next: rows.length === limit ? id(data.endId) : undefined };
+            });
+            if (total >= cap) break;
+          }
+          return total;
+        },
+        submit: async () => id((await c.futuresSubmitOrder(m.payload)).data.orderId),
+        async cancel(orderId) {
+          accepted(
+            (await c.futuresCancelOrder({ symbol, productType, marginCoin, orderId })).data.orderId ===
+              orderId,
+          );
+        },
+      };
+    }
     case 'gate': {
       const c = new Gate(keys, network);
       if (m.market === 'spot')

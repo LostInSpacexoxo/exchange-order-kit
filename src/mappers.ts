@@ -1,12 +1,16 @@
 import { OrderKitError } from './errors.js';
 import { randomBytes, randomUUID, randomInt } from 'node:crypto';
 import type { SubmitFuturesOrderReq, SubmitSpotOrderReq } from 'gateio-api';
+import type { NewSpotOrderParams, NewFuturesOrderParams } from 'binance';
+import type { OrderParamsV5 } from 'bybit-api';
+import type { OrderRequest } from 'okx-api';
+import type { SpotOrderRequestV2, FuturesPlaceOrderRequestV2 } from 'bitget-api';
 import type { Order, SubmitHFOrderRequest } from 'kucoin-api';
 import type { AdvTradeGlobalPlaceOrderRequest, SubmitAdvTradeOrderRequest } from 'coinbase-api';
 import type { FuturesSendOrderParams, SpotSubmitOrderParams } from '@siebly/kraken-api';
 import type { FuturesSubmitOrderReq, SpotV1OrderPlaceReq } from '@siebly/htx-api';
 import type { SubmitLimitOrderRequest, SubmitMarketOrderRequest } from '@siebly/hyperliquid-api';
-import { D, exactNumber, positive } from './rounding.js';
+import { D, exactNumber, orderNotional, positive } from './rounding.js';
 import { coinbasePerpetual, checkExchange, parseCanonicalSymbol, toExchangeSymbol } from './symbols.js';
 import { gateSettlement } from './market-data.js';
 import type { ExchangeId, MarketType, MappedSdkOrder, Numeric, UnifiedOrderRequest } from './types.js';
@@ -42,6 +46,7 @@ export function validateUnifiedOrder(order: UnifiedOrderRequest): void {
 export interface MappingContext {
   referencePrice?: Numeric;
   contractSize?: Numeric;
+  quoteStepSize?: Numeric;
   accountId?: string;
 }
 function mapped<
@@ -71,13 +76,107 @@ export function mapOrderToSdkPayload(
   const price = type === 'limit' ? positive(order.price, 'price').toFixed() : undefined;
   const tif = order.timeInForce ?? (type === 'market' ? 'IOC' : 'GTC');
   const postOnly = tif === 'POST_ONLY';
-  const contracts = () =>
-    exactNumber(new D(size).div(positive(context.contractSize, 'base units per contract')));
+  const contractCount = () => new D(size).div(positive(context.contractSize, 'base units per contract'));
+  const contracts = () => exactNumber(contractCount());
   const quoteAmount = () =>
     type === 'market' && side === 'buy'
-      ? positive(context.referencePrice, 'reference price').mul(size).toFixed()
+      ? orderNotional(
+          size,
+          context.referencePrice,
+          exchange === 'bitget' ? context.quoteStepSize : undefined,
+        ).toFixed()
       : size;
   switch (exchange) {
+    case 'binance': {
+      if (clientOrderId && clientOrderId.length > 36)
+        throw new OrderKitError('Binance client order ID exceeds 36 characters');
+      const common = {
+        symbol,
+        side: side === 'buy' ? 'BUY' : 'SELL',
+        newClientOrderId: clientOrderId,
+      } as const;
+      if (market === 'spot')
+        return mapped(exchange, market, 'binance', 'MainClient', 'submitNewOrder', {
+          ...common,
+          type: postOnly ? 'LIMIT_MAKER' : type === 'limit' ? 'LIMIT' : 'MARKET',
+          quantity: size,
+          price,
+          timeInForce: type === 'limit' && !postOnly ? tif : undefined,
+        } satisfies NewSpotOrderParams);
+      return mapped(exchange, market, 'binance', 'USDMClient', 'submitNewOrder', {
+        ...common,
+        type: type === 'limit' ? 'LIMIT' : 'MARKET',
+        quantity: exactNumber(new D(size)),
+        price: price === undefined ? undefined : exactNumber(new D(price)),
+        timeInForce: type === 'limit' ? (postOnly ? 'GTX' : tif) : undefined,
+        reduceOnly: reduceOnly === undefined ? undefined : reduceOnly ? 'true' : 'false',
+      } satisfies NewFuturesOrderParams);
+    }
+    case 'bybit': {
+      if (clientOrderId && clientOrderId.length > 36)
+        throw new OrderKitError('Bybit client order ID exceeds 36 characters');
+      const common = {
+        symbol,
+        side: side === 'buy' ? 'Buy' : 'Sell',
+        orderType: type === 'limit' ? 'Limit' : 'Market',
+        qty: size,
+        price,
+        timeInForce: postOnly ? 'PostOnly' : tif,
+        orderLinkId: clientOrderId,
+      } as const;
+      if (market === 'spot')
+        return mapped(exchange, market, 'bybit-api', 'RestClientV5', 'submitOrder', {
+          ...common,
+          category: 'spot',
+          marketUnit: type === 'market' ? 'baseCoin' : undefined,
+        } satisfies OrderParamsV5);
+      return mapped(exchange, market, 'bybit-api', 'RestClientV5', 'submitOrder', {
+        ...common,
+        category: 'linear',
+        reduceOnly,
+      } satisfies OrderParamsV5);
+    }
+    case 'okx': {
+      if (clientOrderId && !/^[a-zA-Z0-9]{1,32}$/.test(clientOrderId))
+        throw new OrderKitError('OKX client order ID must be alphanumeric and at most 32 characters');
+      const ordType =
+        type === 'market'
+          ? 'market'
+          : ({ GTC: 'limit', IOC: 'ioc', FOK: 'fok', POST_ONLY: 'post_only' } as const)[tif];
+      const common = { instId: symbol, side, ordType, px: price, clOrdId: clientOrderId } as const;
+      if (market === 'spot')
+        return mapped(exchange, market, 'okx-api', 'RestClient', 'submitOrder', {
+          ...common,
+          tdMode: 'cash',
+          sz: size,
+          tgtCcy: type === 'market' ? 'base_ccy' : undefined,
+        } satisfies OrderRequest);
+      return mapped(exchange, market, 'okx-api', 'RestClient', 'submitOrder', {
+        ...common,
+        tdMode: 'cross',
+        sz: contractCount().toFixed(),
+        reduceOnly,
+      } satisfies OrderRequest);
+    }
+    case 'bitget': {
+      const force = ({ GTC: 'gtc', IOC: 'ioc', FOK: 'fok', POST_ONLY: 'post_only' } as const)[tif];
+      const common = { symbol, side, orderType: type, price, clientOid: clientOrderId };
+      if (market === 'spot')
+        return mapped(exchange, market, 'bitget-api', 'RestClientV2', 'spotSubmitOrder', {
+          ...common,
+          size: quoteAmount(),
+          force: type === 'market' ? 'gtc' : force,
+        } satisfies SpotOrderRequestV2);
+      return mapped(exchange, market, 'bitget-api', 'RestClientV2', 'futuresSubmitOrder', {
+        ...common,
+        productType: 'USDT-FUTURES',
+        marginCoin: 'USDT',
+        marginMode: 'crossed',
+        size,
+        force: type === 'limit' ? force : undefined,
+        reduceOnly: reduceOnly === undefined ? undefined : reduceOnly ? 'YES' : 'NO',
+      } satisfies FuturesPlaceOrderRequestV2);
+    }
     case 'gate': {
       const text = clientOrderId === undefined ? undefined : 't-' + clientOrderId;
       if (text && text.length > 30) throw new OrderKitError('Gate client order ID exceeds 28 characters');

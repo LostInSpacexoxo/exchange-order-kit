@@ -2,6 +2,7 @@
 import { OrderKitError } from './errors.js';
 import { parseArgs } from 'node:util';
 import {
+  exchanges,
   fetchInstrumentRules,
   fetchTopOfBook,
   hyperliquidNotice,
@@ -13,13 +14,15 @@ import { checkExchange } from './symbols.js';
 import type { UnifiedOrderRequest } from './types.js';
 
 const usage = `exchange-order-kit symbol|rules|book <exchange> <symbol> [--market spot|perp]
-exchange-order-kit preview <exchange> <symbol> --side buy|sell --type limit|market --qty <n>
-  [--price <n>] [--market spot|perp] [--tif GTC|IOC|FOK|POST_ONLY] [--max-notional <usd>] [--live]`;
+exchange-order-kit preview|order <exchange> <symbol> --side buy|sell --type limit|market --qty <n>
+  [--price <n>] [--market spot|perp] [--tif GTC|IOC|FOK|POST_ONLY] [--max-notional <usd>] [--max-open-orders <n>]
+  [--reduce-only] [--client-order-id <id>] [--live]
+Exchanges: ${exchanges.join(', ')}`;
 async function main(args: string[]) {
   const [command, exchange, input, ...flags] = args;
   if (exchange === 'hyperliquid' && args.includes('--live')) console.error(hyperliquidNotice);
   if (args.includes('--help') || args[0] === 'help') return console.log(usage);
-  if (!exchange || !input || !command || !['symbol', 'rules', 'book', 'preview'].includes(command))
+  if (!exchange || !input || !command || !['symbol', 'rules', 'book', 'preview', 'order'].includes(command))
     throw new OrderKitError(usage);
   checkExchange(exchange);
   let values;
@@ -29,13 +32,16 @@ async function main(args: string[]) {
       args: flags,
       options: {
         market: string,
-        ...(command === 'preview' && {
+        ...((command === 'preview' || command === 'order') && {
           side: string,
           type: string,
           qty: string,
           price: string,
           tif: string,
           'max-notional': string,
+          'max-open-orders': string,
+          'client-order-id': string,
+          'reduce-only': { type: 'boolean' as const },
           live: { type: 'boolean' as const },
         }),
       },
@@ -59,6 +65,7 @@ async function main(args: string[]) {
     case 'book':
       result = await fetchTopOfBook(exchange, symbol);
       break;
+    case 'order':
     case 'preview': {
       const { side, type, qty, price, tif } = values;
       if (
@@ -76,10 +83,15 @@ async function main(args: string[]) {
         type,
         quantity: qty,
         price,
+        clientOrderId: typeof values['client-order-id'] === 'string' ? values['client-order-id'] : undefined,
+        reduceOnly: values['reduce-only'] === true || undefined,
         timeInForce: tif as UnifiedOrderRequest['timeInForce'],
       };
       result = await submitUnifiedOrder(order, {
         live: values.live === true,
+        allowLive: values.live === true,
+        maxOpenOrders:
+          values['max-open-orders'] === undefined ? undefined : Number(values['max-open-orders']),
         maxNotionalUsd: values['max-notional'] === undefined ? 100 : Number(values['max-notional']),
       });
       break;

@@ -1,5 +1,10 @@
 import { OrderKitError } from './errors.js';
 import {
+  BinanceSpot,
+  BinanceFutures,
+  Bybit,
+  Okx,
+  Bitget,
   Gate,
   KuSpot,
   KuFutures,
@@ -30,6 +35,10 @@ function increment(decimals: number | undefined): number {
     throw new OrderKitError('Invalid instrument precision');
   return new D(10).pow(-decimals).toNumber();
 }
+function precisionIncrement(places: string): number {
+  if (!/^\d+$/.test(places)) throw new OrderKitError('Invalid instrument precision');
+  return increment(Number(places));
+}
 function required<T>(row: T | undefined): T {
   if (!row) throw new OrderKitError('Instrument missing in public response');
   return row;
@@ -45,6 +54,101 @@ async function lookup(i: Instrument) {
   const { exchange, exchangeSymbol: symbol, market } = i;
   const spot = market === 'spot';
   switch (exchange) {
+    case 'binance': {
+      // Preserve HTTP status on public failures (notably a regional 451).
+      const options = { parseExceptions: false };
+      const info = spot
+        ? await new BinanceSpot(options, timeout).getExchangeInfo({ symbol })
+        : await new BinanceFutures(options, timeout).getExchangeInfo();
+      const row = required(info.symbols.find((r) => r.symbol === symbol));
+      if ('contractType' in row && !['PERPETUAL', 'TRADIFI_PERPETUAL'].includes(row.contractType))
+        throw new OrderKitError('Expected a perpetual contract');
+      const filters = row.filters;
+      const price = required(filters.find((f) => f.filterType === 'PRICE_FILTER'));
+      const lot = required(filters.find((f) => f.filterType === 'LOT_SIZE'));
+      const notional = filters.find((f) => f.filterType === 'NOTIONAL' || f.filterType === 'MIN_NOTIONAL');
+      const floor = notional && ('notional' in notional ? notional.notional : notional.minNotional);
+      const marketLot = filters.find((f) => f.filterType === 'MARKET_LOT_SIZE');
+      const stepSize = number(lot.stepSize);
+      const marketStep =
+        marketLot && Number(marketLot.stepSize) > 0
+          ? D.max(stepSize, number(marketLot.stepSize))
+          : new D(stepSize);
+      const marketMin = D.max(lot.minQty, marketLot?.minQty ?? 0);
+      const marketExempt =
+        notional &&
+        (('applyMinToMarket' in notional && !notional.applyMinToMarket) ||
+          ('applyToMarket' in notional && !notional.applyToMarket));
+      return {
+        tickSize: number(price.tickSize),
+        stepSize,
+        ...minima(lot.minQty, floor),
+        ...(!marketStep.eq(stepSize) && { marketStepSize: exactNumber(marketStep) }),
+        ...(!marketMin.eq(lot.minQty) && { marketMinQuantity: exactNumber(marketMin) }),
+        ...(marketExempt && { marketMinNotional: 0 }),
+      };
+    }
+    case 'bybit': {
+      const client = new Bybit({ throwExceptions: true }, timeout);
+      if (spot) {
+        const { result } = await client.getInstrumentsInfo({ category: 'spot', symbol });
+        const r = required(result.list.find((x) => x.symbol === symbol));
+        // Bybit no longer enforces the deprecated spot minOrderQty.
+        return {
+          tickSize: number(r.priceFilter.tickSize),
+          stepSize: number(r.lotSizeFilter.basePrecision),
+          ...minima(r.lotSizeFilter.basePrecision, r.lotSizeFilter.minOrderAmt),
+        };
+      }
+      const { result } = await client.getInstrumentsInfo({ category: 'linear', symbol });
+      const r = required(
+        result.list.find((x) => x.symbol === symbol && x.contractType === 'LinearPerpetual'),
+      );
+      return {
+        tickSize: number(r.priceFilter.tickSize),
+        stepSize: number(r.lotSizeFilter.qtyStep),
+        ...minima(r.lotSizeFilter.minOrderQty, r.lotSizeFilter.minNotionalValue),
+      };
+    }
+    case 'okx': {
+      const rows = await new Okx({}, timeout).getInstruments({
+        instType: spot ? 'SPOT' : 'SWAP',
+        instId: symbol,
+      });
+      const r = required(rows.find((x) => x.instId === symbol));
+      if (!spot && (r.ctType !== 'linear' || r.ctValCcy !== i.symbol.base || r.settleCcy !== i.symbol.quote))
+        throw new OrderKitError('Expected an OKX linear swap with contract value in base units');
+      const unit = spot ? new D(1) : positive(r.ctVal, 'contract value');
+      return {
+        tickSize: number(r.tickSz),
+        stepSize: exactNumber(unit.mul(number(r.lotSz))),
+        minQuantity: exactNumber(unit.mul(number(r.minSz))),
+        ...(!spot && { contractSize: exactNumber(unit) }),
+      };
+    }
+    case 'bitget': {
+      const client = new Bitget({}, timeout);
+      if (spot) {
+        const { data } = await client.getSpotSymbolInfo({ symbol });
+        const r = required(data.find((x) => x.symbol === symbol));
+        const usdtQuote = i.symbol.quote === 'USDT';
+        const stepSize = precisionIncrement(r.quantityPrecision);
+        return {
+          tickSize: precisionIncrement(r.pricePrecision),
+          stepSize,
+          quoteStepSize: precisionIncrement(r.quotePrecision),
+          ...minima(stepSize, usdtQuote ? r.minTradeUSDT : undefined),
+          ...(!usdtQuote && Number(r.minTradeUSDT) > 0 && { minNotionalUsd: number(r.minTradeUSDT) }),
+        };
+      }
+      const { data } = await client.getFuturesContractConfig({ symbol, productType: 'USDT-FUTURES' });
+      const r = required(data.find((x) => x.symbol === symbol && x.symbolType === 'perpetual'));
+      return {
+        tickSize: exactNumber(new D(precisionIncrement(r.pricePlace)).mul(number(r.priceEndStep))),
+        stepSize: number(r.sizeMultiplier),
+        ...minima(r.minTradeNum, r.minTradeUSDT),
+      };
+    }
     case 'gate': {
       const client = new Gate({}, timeout);
       if (spot) {
@@ -182,6 +286,30 @@ async function prices(i: Instrument): Promise<readonly [unknown, unknown]> {
   const { exchange, exchangeSymbol: symbol, market } = i;
   const spot = market === 'spot';
   switch (exchange) {
+    case 'binance': {
+      const client = spot
+        ? new BinanceSpot({ parseExceptions: false }, timeout)
+        : new BinanceFutures({ parseExceptions: false }, timeout);
+      return levels(await client.getOrderBook({ symbol, limit: 5 }));
+    }
+    case 'bybit': {
+      const { result } = await new Bybit({ throwExceptions: true }, timeout).getOrderbook({
+        category: spot ? 'spot' : 'linear',
+        symbol,
+        limit: 1,
+      });
+      return levels({ bids: result.b, asks: result.a });
+    }
+    case 'okx':
+      return levels(required((await new Okx({}, timeout).getOrderBook({ instId: symbol, sz: '1' }))[0]));
+    case 'bitget': {
+      const client = new Bitget({}, timeout);
+      const { data } = spot
+        ? await client.getSpotTicker({ symbol })
+        : await client.getFuturesTicker({ symbol, productType: 'USDT-FUTURES' });
+      const ticker = required(data.find((x) => x.symbol === symbol));
+      return [ticker.bidPr, ticker.askPr];
+    }
     case 'gate': {
       const client = new Gate({}, timeout);
       if (spot) return levels(await client.getSpotOrderBook({ currency_pair: symbol, limit: 1 }));

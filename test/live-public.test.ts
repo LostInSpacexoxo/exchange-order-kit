@@ -8,7 +8,7 @@ import {
   toExchangeSymbol,
 } from '../src/index.js';
 
-function regionBlocked(e: unknown): boolean {
+function regionBlocked(exchange: string, e: unknown): boolean {
   if (!e || typeof e !== 'object') return false;
   const r = e as {
     code?: unknown;
@@ -21,6 +21,7 @@ function regionBlocked(e: unknown): boolean {
   const reason = [r.message, JSON.stringify(r.body)].join(' ');
   return (
     status === 451 ||
+    (status === 403 && (exchange === 'binance' || exchange === 'bybit')) ||
     /restricted (?:country|location|region)|geo.?block|not available in your (?:country|region)|access from your (?:country|region)/i.test(
       reason,
     )
@@ -40,26 +41,38 @@ test('public REST for spot and perpetual markets', async (t) => {
               ? 'BTC/USD'
               : 'BTC/USDT';
         const symbol = parseCanonicalSymbol(input, market);
-        try {
-          const [rules, book] = await Promise.all([
-            fetchInstrumentRules(exchange, symbol),
-            fetchTopOfBook(exchange, symbol),
-          ]);
-          assert.equal(rules.exchangeSymbol, toExchangeSymbol(exchange, symbol));
-          assert.equal(book.exchangeSymbol, rules.exchangeSymbol);
+        async function observe(label: string, check: () => Promise<void>) {
+          try {
+            await check();
+            return true;
+          } catch (e) {
+            if (regionBlocked(exchange, e)) {
+              t.diagnostic(label + ' endpoint denied public access (possible regional restriction)');
+              return false;
+            }
+            throw new Error(label + ' failed for ' + exchange + ' ' + market, {
+              cause: e instanceof assert.AssertionError ? e : undefined,
+            });
+          }
+        }
+        const expected = toExchangeSymbol(exchange, symbol);
+        const rulesOk = await observe('rules', async () => {
+          const rules = await fetchInstrumentRules(exchange, symbol);
+          assert.equal(rules.exchangeSymbol, expected);
+          assert.deepEqual(rules.symbol, symbol);
+          for (const n of [rules.tickSize, rules.stepSize]) assert.ok(Number.isFinite(n) && n > 0);
+          if (exchange === 'okx' && market === 'perp') assert.ok((rules.contractSize ?? 0) > 0);
+        });
+        const bookOk = await observe('book', async () => {
+          const book = await fetchTopOfBook(exchange, symbol);
+          assert.equal(book.exchangeSymbol, expected);
           assert.deepEqual(book.symbol, symbol);
-          for (const n of [rules.tickSize, rules.stepSize, book.bid, book.ask])
-            assert.ok(Number.isFinite(n) && n > 0);
+          for (const n of [book.bid, book.ask]) assert.ok(Number.isFinite(n) && n > 0);
           assert.ok(book.bid <= book.mid && book.mid <= book.ask && book.spreadBps >= 0);
           assert.ok(Math.abs(Date.now() - book.timestamp) < 30000);
-          reachable++;
-        } catch (e) {
-          if (regionBlocked(e)) return t.skip('Public endpoint reports a regional restriction');
-          // Public SDK errors may carry request/agent state.
-          throw new Error('Public assertion or lookup failed for ' + exchange + ' ' + market, {
-            cause: e instanceof assert.AssertionError ? e : undefined,
-          });
-        }
+        });
+        if (rulesOk && bookOk) reachable++;
+        else t.skip('Public access restricted for one or both endpoints');
       });
     }
   }

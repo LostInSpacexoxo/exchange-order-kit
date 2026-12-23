@@ -1,4 +1,15 @@
-export const exchanges = ['gate', 'kucoin', 'coinbase', 'kraken', 'htx', 'hyperliquid', 'binance', 'bybit', 'okx', 'bitget'] as const;
+export const exchanges = [
+  'gate',
+  'kucoin',
+  'coinbase',
+  'kraken',
+  'htx',
+  'hyperliquid',
+  'binance',
+  'bybit',
+  'okx',
+  'bitget',
+] as const;
 export type ExchangeId = (typeof exchanges)[number];
 export type MarketType = 'spot' | 'perp';
 export interface CanonicalSymbol {
@@ -29,6 +40,14 @@ export interface InstrumentRules {
   stepSize: number;
   minQuantity?: number;
   minNotional?: number;
+  /** Increment for a spot market buy expressed in quote currency. */
+  quoteStepSize?: number;
+  /** Overrides for exchanges with separate market-order filters. */
+  marketStepSize?: number;
+  marketMinQuantity?: number;
+  marketMinNotional?: number;
+  /** USD floor when the venue reports a dollar minimum for a non-dollar pair. */
+  minNotionalUsd?: number;
   priceDecimals?: number;
   quantityDecimals?: number;
   /** Base units represented by one linear futures contract. */
@@ -62,22 +81,63 @@ type Route<E, M, P, C, K, T> = {
   warnings: string[];
 };
 export type MappedSdkOrder =
-  | Route<'binance', 'spot', 'binance', 'MainClient', 'submitNewOrder',
-      import('binance').NewSpotOrderParams>
-  | Route<'binance', 'perp', 'binance', 'USDMClient', 'submitNewOrder',
-      import('binance').NewFuturesOrderParams>
-  | Route<'bybit', 'spot', 'bybit-api', 'RestClientV5', 'submitOrder',
-      import('bybit-api').OrderParamsV5 & { category: 'spot' }>
-  | Route<'bybit', 'perp', 'bybit-api', 'RestClientV5', 'submitOrder',
-      import('bybit-api').OrderParamsV5 & { category: 'linear' }>
-  | Route<'okx', 'spot', 'okx-api', 'RestClient', 'submitOrder',
-      import('okx-api').OrderRequest & { tdMode: 'cash' }>
-  | Route<'okx', 'perp', 'okx-api', 'RestClient', 'submitOrder',
-      import('okx-api').OrderRequest & { tdMode: 'cross' }>
-  | Route<'bitget', 'spot', 'bitget-api', 'RestClientV2', 'spotSubmitOrder',
-      import('bitget-api').SpotOrderRequestV2>
-  | Route<'bitget', 'perp', 'bitget-api', 'RestClientV2', 'futuresSubmitOrder',
-      import('bitget-api').FuturesPlaceOrderRequestV2>
+  | Route<'binance', 'spot', 'binance', 'MainClient', 'submitNewOrder', import('binance').NewSpotOrderParams>
+  | Route<
+      'binance',
+      'perp',
+      'binance',
+      'USDMClient',
+      'submitNewOrder',
+      import('binance').NewFuturesOrderParams
+    >
+  | Route<
+      'bybit',
+      'spot',
+      'bybit-api',
+      'RestClientV5',
+      'submitOrder',
+      import('bybit-api').OrderParamsV5 & { category: 'spot' }
+    >
+  | Route<
+      'bybit',
+      'perp',
+      'bybit-api',
+      'RestClientV5',
+      'submitOrder',
+      import('bybit-api').OrderParamsV5 & { category: 'linear' }
+    >
+  | Route<
+      'okx',
+      'spot',
+      'okx-api',
+      'RestClient',
+      'submitOrder',
+      import('okx-api').OrderRequest & { tdMode: 'cash' }
+    >
+  | Route<
+      'okx',
+      'perp',
+      'okx-api',
+      'RestClient',
+      'submitOrder',
+      import('okx-api').OrderRequest & { tdMode: 'cross' }
+    >
+  | Route<
+      'bitget',
+      'spot',
+      'bitget-api',
+      'RestClientV2',
+      'spotSubmitOrder',
+      import('bitget-api').SpotOrderRequestV2
+    >
+  | Route<
+      'bitget',
+      'perp',
+      'bitget-api',
+      'RestClientV2',
+      'futuresSubmitOrder',
+      import('bitget-api').FuturesPlaceOrderRequestV2
+    >
   | Route<
       'gate',
       'spot',

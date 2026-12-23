@@ -65,7 +65,20 @@ export function toExchangeSymbol(exchange: ExchangeId, input: SymbolInput): stri
 }
 function splitQuote(raw: string, kraken = false, extra: string[] = []): [string, string] {
   const legacy = kraken ? ['ZUSD', 'ZEUR', 'ZGBP', 'ZJPY', 'XXBT'] : [];
-  for (const quote of [...extra, 'USDT', 'USDC', 'USD1', ...legacy, 'XBT', 'BTC', 'ETH', 'USD', 'EUR', 'GBP', 'JPY']) {
+  for (const quote of [
+    ...extra,
+    'USDT',
+    'USDC',
+    'USD1',
+    ...legacy,
+    'XBT',
+    'BTC',
+    'ETH',
+    'USD',
+    'EUR',
+    'GBP',
+    'JPY',
+  ]) {
     if (raw.endsWith(quote) && raw.length > quote.length) return [raw.slice(0, -quote.length), quote];
   }
   throw new OrderKitError('Unknown concatenated quote currency');

@@ -36,10 +36,17 @@ export function roundQuantity(qty: Numeric, rules: InstrumentRules): number {
   if (!result.gt(0) || result.lt(rules.minQuantity ?? 0)) throw new OrderKitError('Below minimum quantity');
   return exactNumber(result);
 }
+export function orderNotional(quantity: Numeric, price: unknown, quoteStepSize?: Numeric) {
+  const value = positive(price, 'reference price').mul(quantity);
+  if (quoteStepSize === undefined) return value;
+  const step = positive(quoteStepSize, 'quote increment');
+  return positive(value.div(step).floor().mul(step).toFixed(), 'rounded quote budget');
+}
 export function roundOrderToInstrument(
   order: UnifiedOrderRequest,
   rules: InstrumentRules,
   referencePrice?: Numeric,
+  quoteToUsd?: Numeric,
 ): UnifiedOrderRequest {
   const symbol = parseCanonicalSymbol(order.symbol, order.market);
   if (
@@ -49,15 +56,30 @@ export function roundOrderToInstrument(
     rules.exchangeSymbol !== toExchangeSymbol(order.exchange, symbol)
   )
     throw new OrderKitError('Instrument rules mismatch');
-  const quantity = roundQuantity(order.quantity, rules);
+  const market = order.type === 'market';
+  const quantity = roundQuantity(
+    order.quantity,
+    market
+      ? {
+          ...rules,
+          stepSize: rules.marketStepSize ?? rules.stepSize,
+          minQuantity: rules.marketMinQuantity ?? rules.minQuantity,
+        }
+      : rules,
+  );
+  const minimum = market ? (rules.marketMinNotional ?? rules.minNotional) : rules.minNotional;
   const price = order.price === undefined ? undefined : roundPrice(order.price, rules, order.side);
-  if (
-    rules.minNotional &&
-    positive(price ?? referencePrice, 'reference price')
-      .mul(quantity)
-      .lt(rules.minNotional)
-  ) {
-    throw new OrderKitError('Below minimum notional');
+  if (minimum || rules.minNotionalUsd) {
+    const notional = orderNotional(
+      quantity,
+      price ?? referencePrice,
+      market && order.side === 'buy' ? rules.quoteStepSize : undefined,
+    );
+    if (
+      notional.lt(minimum ?? 0) ||
+      (rules.minNotionalUsd && notional.mul(positive(quoteToUsd, 'quoteToUsd')).lt(rules.minNotionalUsd))
+    )
+      throw new OrderKitError('Below minimum notional');
   }
   return { ...order, quantity, ...(price === undefined ? {} : { price }) };
 }

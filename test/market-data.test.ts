@@ -48,6 +48,8 @@ const cases: Case[] = [
         symbols: [
           {
             symbol,
+            baseAsset: 'BTC',
+            quoteAsset: 'USDT',
             filters: [
               ...filters,
               { filterType: 'NOTIONAL', minNotional: '5', applyMinToMarket: false },
@@ -71,6 +73,8 @@ const cases: Case[] = [
         symbols: [
           {
             symbol,
+            baseAsset: 'BTC',
+            quoteAsset: 'USDT',
             contractType: 'PERPETUAL',
             filters: [...filters, { filterType: 'MIN_NOTIONAL', notional: '5' }],
           },
@@ -92,6 +96,8 @@ const cases: Case[] = [
           list: [
             {
               symbol,
+              baseCoin: 'BTC',
+              quoteCoin: 'USDT',
               priceFilter: { tickSize: '.05' },
               lotSizeFilter: { basePrecision: '.001', minOrderQty: '1', minOrderAmt: '5' },
             },
@@ -114,6 +120,8 @@ const cases: Case[] = [
           list: [
             {
               symbol,
+              baseCoin: 'BTC',
+              quoteCoin: 'USDT',
               contractType: 'LinearPerpetual',
               priceFilter: { tickSize: '.05' },
               lotSizeFilter: { qtyStep: '.001', minOrderQty: '.002', minNotionalValue: '5' },
@@ -167,6 +175,8 @@ const cases: Case[] = [
         data: [
           {
             symbol,
+            baseCoin: 'BTC',
+            quoteCoin: 'USDT',
             pricePrecision: '2',
             quantityPrecision: '3',
             quotePrecision: '6',
@@ -190,6 +200,8 @@ const cases: Case[] = [
         data: [
           {
             symbol,
+            baseCoin: 'BTC',
+            quoteCoin: 'USDT',
             symbolType: 'perpetual',
             priceEndStep: '5',
             pricePlace: '2',
@@ -262,6 +274,8 @@ test('Bitget non-dollar spot minima use the quote-to-USD conversion', async (t) 
     data: [
       {
         symbol: 'ETHBTC',
+        baseCoin: 'ETH',
+        quoteCoin: 'BTC',
         pricePrecision: '5',
         quantityPrecision: '3',
         quotePrecision: '6',
@@ -299,4 +313,18 @@ test('OKX refuses inverse contracts and empty or crossed books', async (t) => {
     ],
   );
   await assert.rejects(fetchTopOfBook('okx', 'BTC/USDT'), /Crossed/);
+});
+
+test('concatenated symbols cannot select a different base and quote for execution', async (t) => {
+  t.mock.method(BinanceSpot.prototype, 'getExchangeInfo', async () => ({
+    symbols: [
+      {
+        symbol: 'BTCFDUSD',
+        baseAsset: 'BTC',
+        quoteAsset: 'FDUSD',
+        filters,
+      },
+    ],
+  }));
+  await assert.rejects(fetchInstrumentRules('binance', 'BTCFD/USD'), /requested base and quote/);
 });

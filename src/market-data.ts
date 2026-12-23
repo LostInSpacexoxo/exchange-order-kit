@@ -50,6 +50,17 @@ function minima(quantity?: string | number, notional?: string | number) {
     ...(notional == null || Number(notional) === 0 ? {} : { minNotional: number(notional) }),
   };
 }
+// Binance applies LOT_SIZE and any enabled MARKET_LOT_SIZE to a market order.
+function commonStep(step: number, marketStep: number) {
+  let a = new D(step),
+    b = new D(marketStep);
+  while (!b.isZero()) [a, b] = [b, a.mod(b)];
+  return new D(step).div(a).mul(marketStep);
+}
+function checkPair(i: Instrument, base: string, quote: string) {
+  if (base.toUpperCase() !== i.symbol.base || quote.toUpperCase() !== i.symbol.quote)
+    throw new OrderKitError('Exchange instrument does not match the requested base and quote');
+}
 async function lookup(i: Instrument) {
   const { exchange, exchangeSymbol: symbol, market } = i;
   const spot = market === 'spot';
@@ -61,6 +72,7 @@ async function lookup(i: Instrument) {
         ? await new BinanceSpot(options, timeout).getExchangeInfo({ symbol })
         : await new BinanceFutures(options, timeout).getExchangeInfo();
       const row = required(info.symbols.find((r) => r.symbol === symbol));
+      checkPair(i, row.baseAsset, row.quoteAsset);
       if ('contractType' in row && !['PERPETUAL', 'TRADIFI_PERPETUAL'].includes(row.contractType))
         throw new OrderKitError('Expected a perpetual contract');
       const filters = row.filters;
@@ -72,7 +84,7 @@ async function lookup(i: Instrument) {
       const stepSize = number(lot.stepSize);
       const marketStep =
         marketLot && Number(marketLot.stepSize) > 0
-          ? D.max(stepSize, number(marketLot.stepSize))
+          ? commonStep(stepSize, number(marketLot.stepSize))
           : new D(stepSize);
       const marketMin = D.max(lot.minQty, marketLot?.minQty ?? 0);
       const marketExempt =
@@ -93,6 +105,7 @@ async function lookup(i: Instrument) {
       if (spot) {
         const { result } = await client.getInstrumentsInfo({ category: 'spot', symbol });
         const r = required(result.list.find((x) => x.symbol === symbol));
+        checkPair(i, r.baseCoin, r.quoteCoin);
         // Bybit no longer enforces the deprecated spot minOrderQty.
         return {
           tickSize: number(r.priceFilter.tickSize),
@@ -104,6 +117,7 @@ async function lookup(i: Instrument) {
       const r = required(
         result.list.find((x) => x.symbol === symbol && x.contractType === 'LinearPerpetual'),
       );
+      checkPair(i, r.baseCoin, r.quoteCoin);
       return {
         tickSize: number(r.priceFilter.tickSize),
         stepSize: number(r.lotSizeFilter.qtyStep),
@@ -131,6 +145,7 @@ async function lookup(i: Instrument) {
       if (spot) {
         const { data } = await client.getSpotSymbolInfo({ symbol });
         const r = required(data.find((x) => x.symbol === symbol));
+        checkPair(i, r.baseCoin, r.quoteCoin);
         const usdtQuote = i.symbol.quote === 'USDT';
         const stepSize = precisionIncrement(r.quantityPrecision);
         return {
@@ -143,6 +158,7 @@ async function lookup(i: Instrument) {
       }
       const { data } = await client.getFuturesContractConfig({ symbol, productType: 'USDT-FUTURES' });
       const r = required(data.find((x) => x.symbol === symbol && x.symbolType === 'perpetual'));
+      checkPair(i, r.baseCoin, r.quoteCoin);
       return {
         tickSize: exactNumber(new D(precisionIncrement(r.pricePlace)).mul(number(r.priceEndStep))),
         stepSize: number(r.sizeMultiplier),

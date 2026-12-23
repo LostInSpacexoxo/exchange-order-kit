@@ -9,6 +9,14 @@ import {
 } from '../src/index.js';
 
 const cases: [ExchangeId, MarketType, string, string][] = [
+  ['binance', 'spot', 'BTC/USDT', 'BTCUSDT'],
+  ['binance', 'perp', 'BTC/USDT:USDT', 'BTCUSDT'],
+  ['bybit', 'spot', 'BTC/USDT', 'BTCUSDT'],
+  ['bybit', 'perp', 'BTC/USDT:USDT', 'BTCUSDT'],
+  ['okx', 'spot', 'BTC/USDT', 'BTC-USDT'],
+  ['okx', 'perp', 'BTC/USDT:USDT', 'BTC-USDT-SWAP'],
+  ['bitget', 'spot', 'BTC/USDT', 'BTCUSDT'],
+  ['bitget', 'perp', 'BTC/USDT:USDT', 'BTCUSDT'],
   ['gate', 'spot', 'BTC/USDT', 'BTC_USDT'],
   ['gate', 'perp', 'ETH/USDT', 'ETH_USDT'],
   ['kucoin', 'spot', 'BTC/USDT', 'BTC-USDT'],

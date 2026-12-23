@@ -37,6 +37,14 @@ export function toExchangeSymbol(exchange: ExchangeId, input: SymbolInput): stri
   const perp = market === 'perp';
   const xbt = base === 'BTC' ? 'XBT' : base;
   switch (exchange) {
+    case 'bitget':
+      if (perp && quote !== 'USDT') throw new OrderKitError('Bitget perpetuals require USDT');
+      return base + quote;
+    case 'binance':
+    case 'bybit':
+      return base + quote;
+    case 'okx':
+      return base + '-' + quote + (perp ? '-SWAP' : '');
     case 'gate':
       return base + '_' + quote;
     case 'kucoin':
@@ -55,9 +63,9 @@ export function toExchangeSymbol(exchange: ExchangeId, input: SymbolInput): stri
       return perp ? base : base + '/' + quote;
   }
 }
-function splitQuote(raw: string, kraken = false): [string, string] {
+function splitQuote(raw: string, kraken = false, extra: string[] = []): [string, string] {
   const legacy = kraken ? ['ZUSD', 'ZEUR', 'ZGBP', 'ZJPY', 'XXBT'] : [];
-  for (const quote of ['USDT', 'USDC', 'USD1', ...legacy, 'XBT', 'BTC', 'ETH', 'USD', 'EUR', 'GBP', 'JPY']) {
+  for (const quote of [...extra, 'USDT', 'USDC', 'USD1', ...legacy, 'XBT', 'BTC', 'ETH', 'USD', 'EUR', 'GBP', 'JPY']) {
     if (raw.endsWith(quote) && raw.length > quote.length) return [raw.slice(0, -quote.length), quote];
   }
   throw new OrderKitError('Unknown concatenated quote currency');
@@ -72,6 +80,18 @@ export function fromExchangeSymbol(
   let inferred: MarketType = 'spot';
   let parts: string[];
   switch (exchange) {
+    case 'binance':
+    case 'bybit':
+    case 'bitget':
+      parts = splitQuote(raw, false, ['FDUSD', 'TUSD', 'BUSD', 'USDE', 'BNB', 'BRL', 'TRY', 'AUD']);
+      inferred = market ?? 'spot';
+      if (exchange === 'bitget' && inferred === 'perp' && parts[1] !== 'USDT')
+        throw new OrderKitError('Bitget perpetuals require USDT');
+      break;
+    case 'okx':
+      inferred = raw.endsWith('-SWAP') ? 'perp' : 'spot';
+      parts = (inferred === 'perp' ? raw.slice(0, -5) : raw).split('-');
+      break;
     case 'gate':
       parts = raw.split('_');
       inferred = market ?? 'spot';

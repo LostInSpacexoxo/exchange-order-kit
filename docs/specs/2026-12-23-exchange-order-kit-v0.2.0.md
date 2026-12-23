@@ -8,7 +8,8 @@ Add Binance, Bybit, OKX and Bitget spot and linear perpetual routes to the libra
 
 - Use the installed SDK request and response types, keyless clients for rules and quotes, and the existing guarded transport for authenticated orders and receipt cancellation.
 - Keep kit quantities in base units. Normalize OKX swap increments and minima using the contract value and convert back to contracts for submission. Use USDT-FUTURES for Bitget perpetuals.
-- Keep preview as the default for both preview and order CLI commands. Require explicit live intent, credentials and both safety checks before dispatch.
+- Check concatenated symbols against the base and quote in public metadata before execution. Apply Binance market-specific lot and notional filters and round Bitget spot market-buy budgets down to the quote increment.
+- Keep preview as the default for both preview and order CLI commands. Require both `live: true` and `allowLive: true` for the four new library routes. The CLI supplies both with `--live`. Require credentials and both safety checks before dispatch.
 
 ## Acceptance criteria
 
